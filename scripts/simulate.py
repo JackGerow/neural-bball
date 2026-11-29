@@ -2,6 +2,8 @@
 
 import argparse
 import csv
+import os
+import shutil
 import subprocess
 import sys
 from datetime import date
@@ -130,21 +132,65 @@ def main() -> None:
     _publish(args.date)
 
 
+def _git_executable() -> str:
+    """Python started from PowerShell does not see the Git Bash copy of git."""
+    found = shutil.which("git")
+    if found:
+        return found
+    roots = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+        Path(os.environ.get("LocalAppData", "")) / "Programs",
+    ]
+    for root in roots:
+        for relative in (
+            Path("Git") / "cmd" / "git.exe",
+            Path("Git") / "bin" / "git.exe",
+            Path("Git") / "mingw64" / "bin" / "git.exe",
+        ):
+            candidate = root / relative
+            if candidate.is_file():
+                return str(candidate)
+    raise SystemExit("Git was not found, so the projections were not published.")
+
+
+def _git_env(git: str) -> dict[str, str]:
+    env = os.environ.copy()
+    install = Path(git).resolve().parent
+    if install.name == "bin" and install.parent.name in {"mingw64", "usr"}:
+        install = install.parent.parent
+    elif install.name in {"cmd", "bin"}:
+        install = install.parent
+    extra = [install / "cmd", install / "mingw64" / "bin", install / "usr" / "bin"]
+    prefix = os.pathsep.join(str(path) for path in extra if path.is_dir())
+    if prefix:
+        env["PATH"] = prefix + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _git(git: str, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run([git, *args], cwd=ROOT, env=env, check=False)
+
+
 def _publish(slate_day: str) -> None:
     """Commit the slate that was just written and push it to origin."""
     folder = PROJECTIONS / slate_day
     if not folder.exists():
         return
+    git = _git_executable()
+    env = _git_env(git)
     relative = folder.relative_to(ROOT).as_posix()
-    subprocess.run(["git", "add", "--", relative], cwd=ROOT, check=True)
-    staged = subprocess.run(["git", "diff", "--cached", "--quiet", "--", relative], cwd=ROOT)
+    added = _git(git, env, "add", "--", relative)
+    if added.returncode != 0:
+        raise SystemExit(added.stderr.decode() if added.stderr else "git add failed")
+    staged = _git(git, env, "diff", "--cached", "--quiet", "--", relative)
     if staged.returncode != 0:
-        subprocess.run(
-            ["git", "commit", "-m", f"Publish {slate_day} projections.", "--", relative],
-            cwd=ROOT,
-            check=True,
-        )
-    subprocess.run(["git", "push", "-u", "origin", "HEAD"], cwd=ROOT, check=True)
+        committed = _git(git, env, "commit", "-m", f"Publish {slate_day} projections.", "--", relative)
+        if committed.returncode != 0:
+            raise SystemExit(committed.stderr.decode() if committed.stderr else "git commit failed")
+    pushed = _git(git, env, "push", "-u", "origin", "HEAD")
+    if pushed.returncode != 0:
+        raise SystemExit(pushed.stderr.decode() if pushed.stderr else "git push failed")
     print(f"Pushed {slate_day} projections.")
 
 
