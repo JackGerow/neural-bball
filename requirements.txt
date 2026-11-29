@@ -1,0 +1,2 @@
+numpy>=2
+polars>=1.0

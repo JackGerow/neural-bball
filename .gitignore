@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# Derived from PlayByPlay.parquet by scripts/playbyplay-to-csv.py.
+data/raw/PlayByPlay.csv
+data/raw/PlayByPlay.parquet
+data/raw/PlayerStatistics.csv
+data/raw/PlayerStatisticsExtended.csv
+data/possessions.parquet
+data/player_games.parquet
+data/models/
+data/backtests/
